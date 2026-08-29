@@ -1,0 +1,36 @@
+# Core
+requests
+pyyaml
+duckduckgo-search
+
+# Memory / embeddings
+chromadb
+sentence-transformers
+
+# Knowledge graph
+networkx
+
+# Document ingestion
+pymupdf
+
+# Web scraping
+beautifulsoup4
+
+# System monitoring
+psutil
+
+# GUI automation (screenshot, mouse, keyboard)
+pyautogui
+pillow
+
+# Web GUI (interface/web_server.py) is stdlib-only, nothing to install.
+# PyQt6 was for the legacy desktop GUI (interface/gui_interface.py);
+# only install it if you want to run that old interface:
+# PyQt6
+
+# Clipboard
+pyperclip
+
+# AI models (optional - EmotionEngine)
+# transformers
+# torch

@@ -1,0 +1,221 @@
+agent:
+  max_steps: 15
+  # Now actually honoured by the LLM client (it used to hardcode 60s).
+  # A 20B reasoning model on consumer hardware can exceed 120s on its
+  # first call, which also pays the model-load cost.
+  timeout: 300
+  retry_limit: 2
+  loop_detection_window: 3
+
+models:
+  provider: ollama
+  base_url: "http://localhost:11434"
+  default_model: "gpt-oss:20b"
+  temperature: 0.2
+  # Reasoning models (gpt-oss, qwen3) spend a large share of their budget
+  # on the analysis channel before emitting anything. 2048 was too tight:
+  # the 2026-08-01 eval showed the model regularly hitting the cap mid-think
+  # and returning nothing at all.
+  max_tokens: 6144
+  # gpt-oss accepts ONLY "low" | "medium" | "high" (booleans are ignored).
+  # "low" is the right default for an agent loop: the Reasoner/Planner need
+  # structured JSON quickly, not a philosophy essay. Raise to "medium" if
+  # multi-step planning quality is lacking; set to "" to omit the field for
+  # models that don't understand it.
+  reasoning_effort: "low"
+  stream: false
+  identity_name: "Arbiter"
+  forbidden_identity_words:
+    - "llama"
+    - "meta ai"
+    - "openai"
+    - "chatgpt"
+    - "alibaba"
+    - "alibaba cloud"
+    - "qwen"
+    - "mistral ai"
+    - "mixtral"
+    - "gemma"
+    - "google deepmind"
+    - "i am an ai assistant created by"
+    - "i'm an ai assistant created by"
+    - "i was created by"
+    - "i am created by"
+
+memory:
+  persist_path: "memory_db"
+  collection_name: "arbiter_knowledge"
+  embedding_model: "BAAI/bge-small-en-v1.5"   # upgraded from all-MiniLM-L6-v2 for better retrieval quality
+  embedding_query_prefix: "Represent this sentence for searching relevant passages: "
+  sqlite_path: "memory_db/arbiter.sqlite3"
+  conversation_store_file: "memory_store.json"
+  retrieval_k: 3          # reduced from 5 — faster retrieval
+  chunk_size: 500
+  max_entries: 20000       # oldest entries pruned beyond this cap (0 = unlimited)
+  max_age_days: 0           # entries older than this are pruned (0 = disabled)
+  prune_check_interval: 200 # check whether pruning is needed every N writes
+
+search:
+  max_results: 5
+
+tools:
+  papers_dir: "papers"
+  download_dir: "downloads"
+  screenshots_dir: "screenshots"
+  search_roots:
+    - "~"
+    - "~/Desktop"
+    - "~/Documents"
+    - "~/Downloads"
+  webpage_max_chars: 4000
+  run_python_timeout: 10
+  run_command_timeout: 30
+  # Blocks a short list of catastrophic/irreversible command patterns
+  # (disk formatting, recursive deletion of root paths, shutdown, fork
+  # bombs, ...). Not a sandbox -- a containment floor. Set false to
+  # restore fully unrestricted run_command.
+  run_command_guard: true
+  # Allowlist containment. EMPTY = unrestricted (blocklist only), which is
+  # the single-user default. Populate it to invert the model: only these
+  # executables may run and everything else is refused, with chaining and
+  # redirection blocked so "git status && format c:" cannot slip through.
+  # Recommended starting point for a shared deployment:
+  #   run_command_allowlist: [git, python, pip, npm, node, dir, ls, echo, type, cat]
+  run_command_allowlist: []
+
+  # ---- OS-level containment for run_command / run_python -------------- #
+  # Windows: a kernel Job Object (memory cap, process cap, whole-tree kill).
+  # POSIX:   setrlimit for CPU, address space, file size and process count.
+  # Both:    confined working directory + scrubbed environment.
+  # This contains runaway resource use, fork bombs and orphaned children.
+  # It does NOT stop a command reaching an absolute path or the network --
+  # for that, run Arbiter itself in Windows Sandbox or a container.
+  sandbox_enabled: true
+  sandbox_memory_mb: 2048
+  sandbox_max_processes: 64
+  sandbox_max_file_mb: 512
+  sandbox_dir: ""        # blank = <temp>/arbiter_sandbox
+  search_max_results: 50
+
+web:
+  host: "127.0.0.1"   # loopback by default
+  port: 8321
+  # Authentication is enabled AUTOMATICALLY whenever `host` is not loopback,
+  # so binding to a network interface can never silently leave Arbiter open.
+  # Set true to require a token on loopback as well.
+  require_auth: false
+  token: ""           # blank = generate a fresh one at every start
+
+# ---------------------------------------------------------------------- #
+# Policy engine -- the deterministic half of "software with AI assistance".
+# Every tool call is checked here BEFORE execution. The model cannot
+# influence any of these settings; they are read from disk, not from output.
+# ---------------------------------------------------------------------- #
+policy:
+  # autonomous : everything permitted, subject to jail + blocklist (default;
+  #              preserves the no-confirmation-gate decision)
+  # guarded    : as autonomous, but a change that cannot be undone is refused
+  # dry_run    : nothing executes; every call reports what it WOULD do
+  # readonly   : only read/network tools run
+  mode: "autonomous"
+
+  # Filesystem jail. Writes and deletes outside these roots are refused
+  # regardless of mode. Path traversal ("../../Windows") is resolved before
+  # the check, so it cannot escape.
+  filesystem_jail: true
+  write_roots:
+    - "~/Desktop"
+    - "~/Documents"
+    - "~/Downloads"
+    - "."
+
+logging:
+  log_dir: "logs"
+  log_file: "arbiter.log"
+  audit_file: "audit.db"
+  journal_file: "journal.db"
+  level: "INFO"
+
+# ---------------------------------------------------------------------- #
+# Background learning (Phase 7, redesigned).
+#
+# OFF by default -- this is unattended tool use. Enable with --curiosity or
+# by setting `enabled: true`.
+#
+# Work is done in priority order whenever the machine is idle:
+#   1. an active research mission you asked for
+#   2. unread links in your links folder
+#   3. a world-monitor beat that is due
+#   4. a knowledge gap of Arbiter's own choosing
+#
+# There is deliberately NO daily session cap. A mission's budget is the
+# duration you set when you start it; the rest is bounded by how much work
+# actually exists. The limits below exist to stop runaway loops (reading the
+# same query forever), not to stop useful work.
+# ---------------------------------------------------------------------- #
+curiosity:
+  enabled: true
+  # How long the machine must be untouched before background work starts.
+  idle_seconds: 300
+  # Fallback subjects for when nothing else needs doing and no gap is found.
+  seed_topics:
+    - "retrieval augmented generation"
+    - "local LLM inference optimisation"
+    - "prompt injection defences"
+
+learning:
+  # ---- research missions ---------------------------------------------- #
+  # A mission runs in slices so it survives restarts and never blocks the
+  # UI. These bound one slice, not the mission.
+  # A mission you asked for progresses while you work. It pauses only
+  # while a reply is actually being generated, because one Ollama instance
+  # serialises requests -- an idle-seconds gate starved a real mission down
+  # to one query in 53 minutes.
+  mission_slice_seconds: 120
+  mission_pages_per_query: 4
+  reports_dir: ""          # blank = ~/Desktop/Arbiter Reports
+
+  # ---- link folder ingestion ------------------------------------------ #
+  # Drop .txt/.md/.url files containing links here; Arbiter reads them while
+  # idle and writes a Word document with both the source text and its
+  # understanding of it.
+  links_dir: ""            # blank = ~/Desktop/Arbiter Links
+  links_output_dir: ""     # blank = ~/Desktop/Arbiter Reading
+  links_per_session: 5
+  links_max_chars: 20000
+  # Empty = read anything you save. Populate to restrict ingestion to
+  # specific domains -- worth doing if the folder is shared or synced.
+  trusted_domains: []
+
+  # ---- world monitor --------------------------------------------------- #
+  monitor_enabled: true
+  beat_interval_minutes: 180     # how often each beat is re-scanned
+  briefing_items_per_beat: 5
+  briefing_pages_to_read: 2      # how many to read in full vs. snippet only
+  briefing_max_items: 400
+  # Override to watch what you actually care about. Each entry may be a
+  # plain string or {name, query}.
+  beats: []
+
+  # ---- standing interests ---------------------------------------------- #
+  # Topics Arbiter watches continuously; you add them by saying "keep me
+  # posted on X". Each is re-checked on this rotation.
+  interest_interval_minutes: 360
+  interest_pages: 3
+
+  # ---- scheduled briefing ----------------------------------------------- #
+  # A Word digest waiting for you at a set time: missions finished, watched
+  # topics that moved, the day's news, and anything that contradicts what
+  # you already had.
+  digest_enabled: false
+  digest_at: "08:00"
+  digest_dir: ""           # blank = ~/Desktop/Arbiter Briefings
+
+  # ---- self-directed reading ------------------------------------------- #
+  pages_per_topic: 3
+  index_max_entries: 5000
+
+system:
+  debug_mode: false
+  idle_threshold: 60
+  idle_cpu_threshold: 10

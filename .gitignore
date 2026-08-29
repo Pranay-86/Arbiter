@@ -1,0 +1,33 @@
+﻿# --- runtime state: personal, regenerable, or both ---
+memory_db/
+gui_data/
+logs/
+papers/
+downloads/
+screenshots/
+memory_store.json
+notifications.json
+*.db
+*.sqlite3
+arbiter_env/
+env/
+*_env/
+
+# --- generated deliverables ---
+Arbiter Reports/
+Arbiter Reading/
+Arbiter Briefings/
+eval_results/
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# --- editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

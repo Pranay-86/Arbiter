@@ -1,0 +1,20 @@
+#!/bin/sh
+# Arbiter pre-commit hook: run the full test suite before allowing a commit.
+#
+# Install with:
+#     git config core.hooksPath .githooks
+#
+# The sweep takes a few seconds and has repeatedly caught bad fixes mid-change,
+# including two where the fix itself broke previously-correct behaviour.
+# Bypass deliberately with `git commit --no-verify`.
+
+echo "Running Arbiter test suite..."
+python tests/run_all.py
+status=$?
+if [ $status -ne 0 ]; then
+    echo ""
+    echo "COMMIT BLOCKED: tests are failing."
+    echo "Fix them, or bypass deliberately with: git commit --no-verify"
+    exit 1
+fi
+exit 0
